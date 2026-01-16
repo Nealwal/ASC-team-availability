@@ -1,0 +1,202 @@
+// React website – fully functional player availability + automatic fair host assignment + show hosts in player mode
+
+import React, { useState, useEffect } from 'react';
+import { Trash2, Plus } from 'lucide-react';
+
+const App = () => {
+  const [role, setRole] = useState('player');
+  const [currentPlayer, setCurrentPlayer] = useState('');
+  const [players, setPlayers] = useState(['John Doe', 'Jane Smith', 'Mike Johnson']);
+  const [games, setGames] = useState([]);
+  const [showAddGame, setShowAddGame] = useState(false);
+  const [showAddPlayer, setShowAddPlayer] = useState(false);
+  const [newGame, setNewGame] = useState({ date: '', opponent: '', location: 'home' });
+  const [newPlayer, setNewPlayer] = useState('');
+  const [hostCounts, setHostCounts] = useState({});
+
+  useEffect(() => {
+    const saved = localStorage.getItem('team-data');
+    if (saved) {
+      const data = JSON.parse(saved);
+      setPlayers(data.players);
+      setGames(data.games);
+      setCurrentPlayer(data.players[0] || '');
+      const counts = {};
+      data.players.forEach(p => counts[p] = 0);
+      data.games.forEach(g => g.hosts?.forEach(h => counts[h] = (counts[h] || 0) + 1));
+      setHostCounts(counts);
+    }
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('team-data', JSON.stringify({ players, games }));
+  }, [players, games]);
+
+  const addGame = () => {
+    if (!newGame.date || !newGame.opponent) return;
+    let hosts = [];
+    if(newGame.location==='home' && players.length>0){
+      const sortedPlayers = [...players].sort((a,b)=> (hostCounts[a]||0) - (hostCounts[b]||0));
+      hosts = sortedPlayers.slice(0,3);
+      const newCounts = {...hostCounts};
+      hosts.forEach(h => newCounts[h] = (newCounts[h]||0)+1);
+      setHostCounts(newCounts);
+    }
+    setGames([...games, { id: Date.now(), ...newGame, availability: {}, hosts }]);
+    setShowAddGame(false);
+    setNewGame({ date: '', opponent: '', location: 'home' });
+  };
+
+  const deleteGame = (id) => setGames(games.filter(g => g.id !== id));
+
+  const addPlayer = () => {
+    if (!newPlayer.trim()) return;
+    setPlayers([...players, newPlayer.trim()]);
+    setHostCounts({...hostCounts, [newPlayer.trim()]: 0});
+    setNewPlayer('');
+    setShowAddPlayer(false);
+    if (!currentPlayer) setCurrentPlayer(newPlayer.trim());
+  };
+
+  const deletePlayer = (player) => {
+    setPlayers(players.filter(p => p !== player));
+    setGames(games.map(g => ({
+      ...g,
+      availability: Object.fromEntries(Object.entries(g.availability).filter(([p]) => p !== player)),
+      hosts: g.hosts.filter(h => h !== player)
+    })));
+    const newHostCounts = {...hostCounts};
+    delete newHostCounts[player];
+    setHostCounts(newHostCounts);
+    if (currentPlayer === player) setCurrentPlayer(players[0] || '');
+  };
+
+  const setAvailability = (gameId, status) => {
+    if (!currentPlayer) return;
+    setGames(prev => prev.map(g => g.id === gameId ? {
+      ...g,
+      availability: {
+        ...g.availability,
+        [currentPlayer]: { status, comment: g.availability?.[currentPlayer]?.comment || '' }
+      }
+    } : g));
+  };
+
+  const getAvailabilityOverview = (game) => {
+    const overview = { full: [], half: [], unavailable: [], noResponse: [] };
+    players.forEach(p => {
+      const status = game.availability?.[p]?.status;
+      if (status) overview[status].push(p);
+      else overview.noResponse.push(p);
+    });
+    overview.counts = {
+      full: overview.full.length,
+      half: overview.half.length,
+      unavailable: overview.unavailable.length,
+      noResponse: overview.noResponse.length
+    };
+    return overview;
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto">
+      <h1 className="text-2xl font-bold mb-4">⚽ Team Availability</h1>
+
+      <div className="flex gap-2 mb-4">
+        <button onClick={() => setRole('player')} className={`flex-1 py-2 rounded ${role==='player'?'bg-blue-600 text-white':'bg-gray-200'}`}>Player</button>
+        <button onClick={() => setRole('coach')} className={`flex-1 py-2 rounded ${role==='coach'?'bg-blue-600 text-white':'bg-gray-200'}`}>Coach</button>
+      </div>
+
+      {role==='player' && (
+        <select className="w-full mb-4 p-2 rounded" value={currentPlayer} onChange={e => setCurrentPlayer(e.target.value)}>
+          {players.map(p => <option key={p}>{p}</option>)}
+        </select>
+      )}
+
+      {role==='coach' && (
+        <div className="flex gap-2 mb-4">
+          <button onClick={() => setShowAddGame(true)} className="flex-1 bg-green-600 text-white py-2 rounded">+ Game</button>
+          <button onClick={() => setShowAddPlayer(true)} className="flex-1 bg-purple-600 text-white py-2 rounded">+ Player</button>
+        </div>
+      )}
+
+      {games.map(game => {
+        const overview = getAvailabilityOverview(game);
+        return (
+          <div key={game.id} className="bg-white p-4 rounded mb-3 shadow">
+            <div className="flex justify-between items-start cursor-pointer">
+              <div>
+                <div className="font-bold">{game.date} – vs {game.opponent}</div>
+                <div className="text-sm text-gray-500">{game.location==='home'?'🏠 Home':'✈️ Away'}</div>
+              </div>
+              {role==='coach' && <button onClick={() => deleteGame(game.id)} className="text-red-500 p-1 rounded"><Trash2 size={20}/></button>}
+            </div>
+
+            {role==='player' && currentPlayer && (
+              <>
+                <div className="flex gap-2 mt-3">
+                  <button onClick={() => setAvailability(game.id,'full')} className={`flex-1 py-2 rounded ${game.availability?.[currentPlayer]?.status==='full'?'bg-green-600 text-white':'bg-green-500 text-white'}`}>Full</button>
+                  <button onClick={() => setAvailability(game.id,'half')} className={`flex-1 py-2 rounded ${game.availability?.[currentPlayer]?.status==='half'?'bg-yellow-600 text-white':'bg-yellow-500 text-white'}`}>Half</button>
+                  <button onClick={() => setAvailability(game.id,'unavailable')} className={`flex-1 py-2 rounded ${game.availability?.[currentPlayer]?.status==='unavailable'?'bg-red-600 text-white':'bg-red-500 text-white'}`}>Out</button>
+                </div>
+
+                <div className="mt-4 border-t pt-2">
+                  <div className="font-bold mb-1">Availability Overview:</div>
+                  <div className="text-green-700">Full ({overview.counts.full}): {overview.full.join(', ') || 'None'}</div>
+                  <div className="text-yellow-700">Half ({overview.counts.half}): {overview.half.join(', ') || 'None'}</div>
+                  <div className="text-red-700">Out ({overview.counts.unavailable}): {overview.unavailable.join(', ') || 'None'}</div>
+                  <div className="text-gray-600">No Response ({overview.counts.noResponse}): {overview.noResponse.join(', ') || 'None'}</div>
+
+                  {game.location==='home' && game.hosts.length>0 && (
+                    <div className="mt-2 font-bold text-blue-700">Hosts: {game.hosts.join(', ')}</div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {role==='coach' && (
+              <div className="mt-3">
+                {players.map(p => (
+                  <div key={p} className="flex justify-between items-center mb-2">
+                    <span>{p} {game.availability?.[p]?.status ? `(${game.availability[p].status})` : ''}</span>
+                    <div className="flex gap-2">
+                      {game.location==='home' && <span className={`px-2 py-1 rounded ${game.hosts.includes(p)?'bg-blue-600 text-white':'bg-gray-200'}`}>⭐ Host</span>}
+                      <button onClick={() => deletePlayer(p)} className="text-red-500 p-1 rounded"><Trash2 size={18}/></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Add Game Modal */}
+      {showAddGame && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center">
+          <div className="bg-white p-4 rounded w-full max-w-sm">
+            <input type="date" className="w-full mb-2 p-2 border" onChange={e => setNewGame({...newGame,date:e.target.value})}/>
+            <input placeholder="Opponent" className="w-full mb-2 p-2 border" onChange={e => setNewGame({...newGame,opponent:e.target.value})}/>
+            <div className="flex gap-2 mb-2">
+              <button onClick={() => setNewGame({...newGame,location:'home'})} className={`flex-1 py-2 rounded ${newGame.location==='home'?'bg-green-600 text-white':'bg-gray-200'}`}>🏠 Home</button>
+              <button onClick={() => setNewGame({...newGame,location:'away'})} className={`flex-1 py-2 rounded ${newGame.location==='away'?'bg-orange-600 text-white':'bg-gray-200'}`}>✈️ Away</button>
+            </div>
+            <button onClick={addGame} className="w-full bg-blue-600 text-white py-2 rounded">Add</button>
+          </div>
+        </div>
+      )}
+
+      {/* Add Player Modal */}
+      {showAddPlayer && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center">
+          <div className="bg-white p-4 rounded w-full max-w-sm">
+            <input placeholder="Player name" className="w-full mb-2 p-2 border" onChange={e => setNewPlayer(e.target.value)}/>
+            <button onClick={addPlayer} className="w-full bg-blue-600 text-white py-2 rounded">Add</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;
